@@ -12,6 +12,14 @@ import java.util.concurrent.Executors;
  */
 public final class JarvisHybridBrain {
     public interface Callback { void onResult(String result); }
+    public interface DetailedCallback { void onResult(BrainResponse response); }
+    public static final class BrainResponse {
+        public final String text;
+        public final MultiBrainRouter.Provider provider;
+        BrainResponse(String text, MultiBrainRouter.Provider provider) {
+            this.text = text; this.provider = provider;
+        }
+    }
     public enum Specialist { RESEARCH, CODING, DATA_ANALYSIS, PLANNING, GENERAL }
 
     private static final ExecutorService ROUTER = Executors.newFixedThreadPool(2);
@@ -73,9 +81,19 @@ public final class JarvisHybridBrain {
     public static void ask(String geminiKey, String geminiModel, String groqKey, String groqModel,
             String nebiusKey, String localModelPath, String contextPrompt, String userText,
             String openAiKey, Callback callback) {
+        askDetailed(geminiKey, geminiModel, groqKey, groqModel, nebiusKey,
+                localModelPath, contextPrompt, userText, openAiKey,
+                response -> callback.onResult(response.text));
+    }
+
+    /** Same inference path, but reports the actual provider after every failover. */
+    public static void askDetailed(String geminiKey, String geminiModel, String groqKey, String groqModel,
+            String nebiusKey, String localModelPath, String contextPrompt, String userText,
+            String openAiKey, DetailedCallback callback) {
         ROUTER.execute(() -> {
             String directive = systemDirective(userText);
             String result = "ERROR: No AI provider configured.";
+            MultiBrainRouter.Provider actualProvider = null;
             Specialist specialist = classify(userText);
             boolean useAstra = shouldUseAstra(userText, !empty(openAiKey));
             if (useAstra) {
@@ -83,10 +101,14 @@ public final class JarvisHybridBrain {
                         || specialist == Specialist.DATA_ANALYSIS ? "high" : "medium";
                 result = OpenAiResponsesClient.ask(openAiKey, OpenAiResponsesClient.DEFAULT_MODEL,
                         directive, contextPrompt, effort);
+                if (!isError(result)) actualProvider = MultiBrainRouter.Provider.ASTRA;
             }
             if (isError(result)) {
-                result = MultiBrainRouter.ask(nebiusKey, geminiKey, geminiModel,
-                        groqKey, groqModel, contextPrompt, userText, directive);
+                MultiBrainRouter.RoutedResponse routed = MultiBrainRouter.askWithProvider(
+                        nebiusKey, geminiKey, geminiModel, groqKey, groqModel,
+                        contextPrompt, userText, directive);
+                result = routed.text;
+                actualProvider = routed.provider;
             }
             if (!isError(result)) {
                 if (useAstra && shouldVerifyAstraAnswer(userText, true)) {
@@ -94,7 +116,7 @@ public final class JarvisHybridBrain {
                         specialist == Specialist.CODING || specialist == Specialist.RESEARCH || specialist == Specialist.DATA_ANALYSIS ? "high" : "medium");
                     if (!isError(audited)) result = audited;
                 }
-                callback.onResult(result);
+                callback.onResult(new BrainResponse(result, actualProvider));
                 return;
             }
             if (!empty(localModelPath) && new File(localModelPath).isFile()) {
@@ -105,13 +127,13 @@ public final class JarvisHybridBrain {
                     String answer = localResult == null || localResult.trim().isEmpty()
                         ? "Cloud AI unavailable (" + cloudFailure + "). Offline model returned no answer."
                         : "Cloud AI unavailable; using the offline brain.\n" + localResult;
-                    callback.onResult(answer);
+                    callback.onResult(new BrainResponse(answer, MultiBrainRouter.Provider.LOCAL));
                     return kotlin.Unit.INSTANCE;
                 });
                 return;
             }
-            callback.onResult("JARVIS AI providers unavailable. " + result
-                    + ". Configure Nebius/Gemini/Groq, optional GPT-6.2 Astra, or load a compatible offline model.");
+            callback.onResult(new BrainResponse("JARVIS AI providers unavailable. " + result
+                    + ". Configure Nebius/Gemini/Groq, optional GPT-6.2 Astra, or load a compatible offline model.", null));
         });
     }
 
