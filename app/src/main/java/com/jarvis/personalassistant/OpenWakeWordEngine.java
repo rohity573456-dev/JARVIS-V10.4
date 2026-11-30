@@ -30,6 +30,7 @@ final class OpenWakeWordEngine implements AutoCloseable {
     private final OrtSession melSession;
     private final OrtSession embeddingSession;
     private final OrtSession classifierSession;
+    private final String melInputName;
     private final String classifierInputName;
     private final IndependentWakeWordVerifier independentVerifier;
 
@@ -73,6 +74,7 @@ final class OpenWakeWordEngine implements AutoCloseable {
             options.close();
         }
 
+        melInputName = melSession.getInputNames().iterator().next();
         classifierInputName = classifierSession.getInputNames().iterator().next();
         independentVerifier = new IndependentWakeWordVerifier(assets, environment);
         reset();
@@ -162,10 +164,9 @@ final class OpenWakeWordEngine implements AutoCloseable {
         int length = rawWindow.length;
         int start = (rawWrite - length + RAW_HISTORY) % RAW_HISTORY;
         for (int i = 0; i < length; i++) {
-            // The OpenWakeWord mel frontend expects normalized float PCM in [-1, 1].
-            // AudioRecord supplies signed 16-bit PCM, so passing the raw short value
-            // (roughly -32768..32767) saturates the frontend and prevents reliable detection.
-            rawWindow[i] = rawHistory[(start + i) % RAW_HISTORY] / 32768.0f;
+            // Keep PCM in signed 16-bit amplitude units. This matches the
+            // repository's validated Python ONNX replay pipeline (int16 -> float32).
+            rawWindow[i] = rawHistory[(start + i) % RAW_HISTORY];
         }
         return rawWindow;
     }
@@ -175,7 +176,7 @@ final class OpenWakeWordEngine implements AutoCloseable {
         try (OnnxTensor input = OnnxTensor.createTensor(
                 environment, FloatBuffer.wrap(audio), new long[]{1, audio.length})) {
             try (OrtSession.Result result = melSession.run(
-                    Collections.singletonMap("input", input))) {
+                    Collections.singletonMap(melInputName, input))) {
                 OnnxTensor output = (OnnxTensor) result.get(0);
                 long[] shape = output.getInfo().getShape();
                 if (shape.length < 2 || shape[shape.length - 1] != MEL_BINS) {
