@@ -229,20 +229,26 @@ public final class AstraCognitiveKernel {
         String enrichedContext = enrichMemoryContext(contextPrompt, userText, mission,
                 privateMode, memoryStore);
         String cognitivePrompt = buildCognitivePrompt(enrichedContext, cognitivePlan, privateMode);
-        JarvisHybridBrain.ask(geminiKey, geminiModel, groqKey, groqModel,
-                nebiusKey, localModelPath, cognitivePrompt, userText, openAiKey, draft -> {
+        JarvisHybridBrain.askDetailed(geminiKey, geminiModel, groqKey, groqModel,
+                nebiusKey, localModelPath, cognitivePrompt, userText, openAiKey, primary -> {
+            String draft = primary == null ? null : primary.text;
             if (!shouldReview(mission, draft)) {
                 callback.onResult(draft == null ? "ERROR: Brain returned no response." : draft);
                 return;
             }
-            boolean primaryIsAstra = JarvisHybridBrain.shouldUseAstra(userText, !empty(openAiKey));
             List<MultiBrainRouter.Provider> order = MultiBrainRouter.route(userText,
                     !empty(nebiusKey), !empty(geminiKey), !empty(groqKey));
-            MultiBrainRouter.Provider excluded = primaryIsAstra || order.isEmpty() ? null : order.get(0);
+            MultiBrainRouter.Provider reviewer = MultiBrainRouter.selectReviewer(
+                    order, primary == null ? null : primary.provider);
+            if (reviewer == null) {
+                callback.onResult(draft);
+                return;
+            }
             String auditSystem = "You are an independent JARVIS answer auditor. Check the supplied draft for material errors; preserve supported facts, do not invent evidence, and return only the corrected complete answer.";
             String auditPrompt = buildReviewPrompt(enrichedContext, userText, draft);
             String reviewed = MultiBrainRouter.askExcluding(nebiusKey, geminiKey, geminiModel,
-                    groqKey, groqModel, auditPrompt, userText, auditSystem, excluded);
+                    groqKey, groqModel, auditPrompt, userText, auditSystem,
+                    primary == null ? null : primary.provider);
             callback.onResult(acceptReview(draft, reviewed));
         });
     }
