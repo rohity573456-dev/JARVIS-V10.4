@@ -162,7 +162,10 @@ final class OpenWakeWordEngine implements AutoCloseable {
         int length = rawWindow.length;
         int start = (rawWrite - length + RAW_HISTORY) % RAW_HISTORY;
         for (int i = 0; i < length; i++) {
-            rawWindow[i] = rawHistory[(start + i) % RAW_HISTORY];
+            // The OpenWakeWord mel frontend expects normalized float PCM in [-1, 1].
+            // AudioRecord supplies signed 16-bit PCM, so passing the raw short value
+            // (roughly -32768..32767) saturates the frontend and prevents reliable detection.
+            rawWindow[i] = rawHistory[(start + i) % RAW_HISTORY] / 32768.0f;
         }
         return rawWindow;
     }
