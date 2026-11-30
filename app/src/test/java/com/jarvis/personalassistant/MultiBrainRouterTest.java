@@ -33,4 +33,23 @@ public class MultiBrainRouterTest {
         assertEquals(Collections.emptyList(),
                 MultiBrainRouter.route("Hello", false, false, false));
     }
+
+    @Test public void reviewerSkipsActualProviderAfterPrimaryFailover() {
+        assertEquals(MultiBrainRouter.Provider.GROQ,
+                MultiBrainRouter.selectReviewer(Arrays.asList(MultiBrainRouter.Provider.GEMINI,
+                        MultiBrainRouter.Provider.GROQ, MultiBrainRouter.Provider.NEBIUS),
+                        MultiBrainRouter.Provider.GEMINI));
+    }
+
+    @Test public void reviewerIsUnavailableWhenOnlyPrimaryProviderExists() {
+        assertEquals(null, MultiBrainRouter.selectReviewer(
+                Collections.singletonList(MultiBrainRouter.Provider.NEBIUS),
+                MultiBrainRouter.Provider.NEBIUS));
+    }
+
+    @Test public void astraPrimaryCanUseFirstConfiguredCloudReviewer() {
+        assertEquals(MultiBrainRouter.Provider.GEMINI,
+                MultiBrainRouter.selectReviewer(Arrays.asList(MultiBrainRouter.Provider.GEMINI,
+                        MultiBrainRouter.Provider.GROQ), MultiBrainRouter.Provider.ASTRA));
+    }
 }
