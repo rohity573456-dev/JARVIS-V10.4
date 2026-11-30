@@ -15,7 +15,22 @@ public final class MultiBrainRouter {
     private static final String GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai";
     private static final String GROQ_ENDPOINT = "https://api.groq.com/openai/v1";
 
-    public enum Provider { NEBIUS, GEMINI, GROQ }
+    public enum Provider { NEBIUS, GEMINI, GROQ, ASTRA, LOCAL }
+
+    public static final class RoutedResponse {
+        public final String text;
+        public final Provider provider;
+        RoutedResponse(String text, Provider provider) { this.text = text; this.provider = provider; }
+    }
+
+    /** Chooses a reviewer only from providers different from the actual primary. */
+    public static Provider selectReviewer(List<Provider> configuredOrder, Provider actualPrimary) {
+        if (configuredOrder == null) return null;
+        for (Provider provider : configuredOrder) {
+            if (provider != null && provider != actualPrimary) return provider;
+        }
+        return null;
+    }
 
     private MultiBrainRouter() {}
 
@@ -49,31 +64,35 @@ public final class MultiBrainRouter {
     public static String ask(String nebiusKey, String geminiKey, String geminiModel,
             String groqKey, String groqModel, String prompt, String userText,
             String systemPrompt) {
+        return askWithProvider(nebiusKey, geminiKey, geminiModel, groqKey, groqModel,
+                prompt, userText, systemPrompt).text;
+    }
+
+    /** Returns both the answer and the provider that actually succeeded after failover. */
+    public static RoutedResponse askWithProvider(String nebiusKey, String geminiKey, String geminiModel,
+            String groqKey, String groqModel, String prompt, String userText, String systemPrompt) {
         List<Provider> order = route(userText, !empty(nebiusKey), !empty(geminiKey), !empty(groqKey));
-        if (order.isEmpty()) return "ERROR: No cloud AI provider configured.";
+        if (order.isEmpty()) return new RoutedResponse("ERROR: No cloud AI provider configured.", null);
         String lastError = "ERROR: No provider attempted.";
         for (Provider provider : order) {
             String result;
             switch (provider) {
                 case NEBIUS:
-                    result = OnlineAiClient.ask(NEBIUS_ENDPOINT, nebiusKey,
-                            "openai/gpt-oss-120b", prompt, systemPrompt);
+                    result = OnlineAiClient.ask(NEBIUS_ENDPOINT, nebiusKey, "openai/gpt-oss-120b", prompt, systemPrompt);
                     break;
                 case GEMINI:
                     result = OnlineAiClient.ask(GEMINI_ENDPOINT, geminiKey,
-                            empty(geminiModel) ? "gemini-2.5-flash" : geminiModel,
-                            prompt, systemPrompt);
+                            empty(geminiModel) ? "gemini-2.5-flash" : geminiModel, prompt, systemPrompt);
                     break;
                 default:
                     result = OnlineAiClient.ask(GROQ_ENDPOINT, groqKey,
-                            empty(groqModel) ? "openai/gpt-oss-120b" : groqModel,
-                            prompt, systemPrompt);
+                            empty(groqModel) ? "openai/gpt-oss-120b" : groqModel, prompt, systemPrompt);
                     break;
             }
-            if (!isError(result)) return result;
+            if (!isError(result)) return new RoutedResponse(result, provider);
             lastError = provider.name() + " failed: " + result;
         }
-        return "ERROR: All configured AI providers failed. " + lastError;
+        return new RoutedResponse("ERROR: All configured AI providers failed. " + lastError, null);
     }
 
     /** Uses a different configured provider for an independent review pass. */
