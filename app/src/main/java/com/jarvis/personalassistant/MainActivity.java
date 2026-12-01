@@ -51,18 +51,13 @@ public class MainActivity extends Activity {
 
     private static final int CYAN = Color.rgb(0,229,255);
     private static final int BG = Color.rgb(5,11,22);
-    private static final int PICK_MODEL = 901;
-    private static final int PICK_IMAGE = 902;
-    private static final int PICK_MODEL_COPY_BUFFER = 65536;
     private static final int REQUEST_NOTIFICATIONS = 4102;
     private static final int REQUEST_CAMERA_TORCH = 4104;
-    private String localModelPath = "";
     private TextView status, conversation, dashboard;
     private JarvisOrbView orbView;
     private TextToSpeech tts;
     private SpeechRecognizer recognizer;
     private SharedPreferences memory;
-    private SecureStore secureStore;
     private JarvisMemoryStore longTermMemory;
     private boolean ttsReady = false;
     private boolean commandRetryUsed = false;
@@ -114,17 +109,12 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         memory = getSharedPreferences("jarvis_memory", MODE_PRIVATE);
-        secureStore = new SecureStore(this);
         longTermMemory = new JarvisMemoryStore(this);
         longTermMemory.expireTransientMemories();
         longTermMemory.indexMissingLocalVectors(500);
         longTermMemory.consolidateMemories();
         lastResponse = memory.getString("last_response", lastResponse);
-        localModelPath = memory.getString("local_model_path", "");
-        if (!localModelPath.isEmpty() && !new File(localModelPath).exists()) localModelPath = "";
         buildUi();
-        if(memory.getBoolean("memory_cloud_embeddings",false)) indexSemanticMemoryIfEnabled(300);
-        runAiMemoryReflectionIfEnabled();
         registerWakeReceiver();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             requestNotificationPermissionIfNeeded();
@@ -249,30 +239,12 @@ public class MainActivity extends Activity {
 
         LinearLayout row3 = new LinearLayout(this);
         row3.setOrientation(LinearLayout.HORIZONTAL);
-        addSmall(row3,"AI BRAIN / MODEL",v->aiBrainDialog());
-        addSmall(row3,"ONLINE AI SETUP",v->onlineAiDialog());
+        addSmall(row3,"WEB SEARCH",v->searchWeb(commandInput == null ? "" : commandInput.getText().toString()));
+        addSmall(row3,"SYSTEM STATUS",v->systemReport());
         root.addView(row3);
-
-        LinearLayout row4 = new LinearLayout(this);
-        row4.setOrientation(LinearLayout.HORIZONTAL);
-        addSmall(row4,"VISION / IMAGE",v->pickImage());
-        addSmall(row4,"WEB SEARCH",v->searchWeb(commandInput == null ? "" : commandInput.getText().toString()));
-        addSmall(row4,"SYSTEM STATUS",v->systemReport());
-        root.addView(row4);
 
         page.addView(root,new ScrollView.LayoutParams(-1,-2));
         setContentView(page);
-    }
-
-    private void pickImage() {
-        try {
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            pick.setType("image/*");
-            pick.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(pick,PICK_IMAGE);
-        } catch (Exception e) {
-            respond("Image picker available nahi hai.");
-        }
     }
 
     private void analyzeSelectedImage(Uri uri) {
@@ -332,8 +304,7 @@ public class MainActivity extends Activity {
         int battery=-1; try { Intent i=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); if(i!=null) battery=i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1); } catch(Exception ignored) {}
         Runtime rt=Runtime.getRuntime(); long freeRam=(rt.maxMemory()-rt.totalMemory()+rt.freeMemory())/(1024*1024);
         StatFs fs=new StatFs(Environment.getDataDirectory().getPath()); long freeStorage=(fs.getAvailableBytes()/(1024*1024*1024));
-        String brain = !localModelPath.isEmpty() && new File(localModelPath).exists() ? "LOCAL LLM MODEL READY" : "LOCAL LLM MODEL NOT LOADED";
-        dashboard.setText("SYSTEM TELEMETRY\nBATTERY: "+(battery<0?"N/A":battery+"%")+"     FREE APP HEAP: "+freeRam+" MB\nAVAILABLE STORAGE: "+freeStorage+" GB\nAI MODE: HYBRID ROUTER\nOFFLINE BRAIN: "+brain+"\nONLINE BRAIN: "+((!secureStore.get("gemini_key").isEmpty() || !secureStore.get("groq_key").isEmpty())?"HYBRID READY":"KEYS NOT SET")+"\nWAKE LISTENING: "+(WakeWordService.isRunning?"ACTIVE":"NOT RUNNING"));
+        dashboard.setText("SYSTEM TELEMETRY\nBATTERY: "+(battery<0?"N/A":battery+"%")+"     FREE APP HEAP: "+freeRam+" MB\nAVAILABLE STORAGE: "+freeStorage+" GB\nAI CORE: INDEPENDENT BRAIN DEVELOPMENT\nMEMORY: ON-DEVICE\nWAKE LISTENING: "+(WakeWordService.isRunning?"ACTIVE":"NOT RUNNING"));
     }
     private void requestNotificationPermissionIfNeeded() {
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -540,42 +511,7 @@ public class MainActivity extends Activity {
         else if (runCustomCommand(raw)) return;
         else if (q.contains("hello") || q.contains("namaste") || q.contains("हेलो")) answer="Hello Pratik Boss. JARVIS systems are ready.";
         else {
-            String geminiKey = secureStore.get("gemini_key");
-            String groqKey = secureStore.get("groq_key");
-            if (!geminiKey.isEmpty() || !groqKey.isEmpty()) {
-                status.setText("● HYBRID AI CONNECTING...");
-                final boolean privateContext = memory.getBoolean("memory_private_mode", false);
-                final boolean useCloudVector = !privateContext && memory.getBoolean("memory_cloud_embeddings", false) && !geminiKey.isEmpty();
-                new Thread(() -> {
-                    float[] queryVector = useCloudVector ? JarvisEmbeddingClient.embed(geminiKey, raw, true) : null;
-                    final String memoryContext = longTermMemory == null || privateContext ? "No saved memory context. Respect privacy." :
-                        (queryVector == null ? longTermMemory.getMemoryContext(raw, 10) : longTermMemory.getMemoryContext(raw, 10, queryVector));
-                    final String legacyNote = privateContext ? "none" : memory.getString("note", "none");
-                    final String prompt = memoryContext + "\nLegacy saved note: " + legacyNote + "\nPrevious response: " + lastResponse + "\nCommander says: " + raw;
-                    String result = "ERROR: No provider key configured.";
-                    if (!geminiKey.isEmpty()) {
-                        result = OnlineAiClient.ask("https://generativelanguage.googleapis.com/v1beta/openai", geminiKey,
-                            memory.getString("gemini_model", "gemini-2.5-flash"), prompt);
-                    }
-                    if (result.startsWith("ERROR") && !groqKey.isEmpty()) {
-                        result = OnlineAiClient.ask("https://api.groq.com/openai/v1", groqKey,
-                            memory.getString("groq_model", "openai/gpt-oss-120b"), prompt);
-                    }
-                    if (result.startsWith("ERROR") && !localModelPath.isEmpty() && new File(localModelPath).exists()) {
-                        LocalAiEngine.ask(localModelPath, buildOfflineMemoryPrompt(raw), localResult -> { runOnUiThread(() -> respond("Online providers unavailable. Offline response: " + localResult)); return kotlin.Unit.INSTANCE; });
-                        return;
-                    }
-                    final String finalResult = result.startsWith("ERROR") ? "Gemini aur Groq dono abhi unavailable hain. Details: " + result : result;
-                    runOnUiThread(() -> respond(finalResult));
-                }).start();
-                return;
-            }
-            if (!localModelPath.isEmpty() && new File(localModelPath).exists()) {
-                status.setText("● OFFLINE AI THINKING...");
-                LocalAiEngine.ask(localModelPath, buildOfflineMemoryPrompt(raw), result -> { runOnUiThread(() -> respond(result)); return kotlin.Unit.INSTANCE; });
-                return;
-            }
-            answer="AI brain configure nahi hai, Pratik Boss. ONLINE AI SETUP mein Gemini ya Groq key add karein, ya AI BRAIN / MODEL mein offline model load karein.";
+            answer="JARVIS ka independent brain abhi development ke liye clean hai. Local commands aur on-device memory available hain.";
         }
         respond(answer);
     }
@@ -595,11 +531,6 @@ public class MainActivity extends Activity {
         if (id <= 0) return false;
         // Keep the legacy backup only after the secure memory store accepted the content.
         memory.edit().putString("note",note.trim()).apply();
-        indexSemanticMemoryIfEnabled(1);
-        if(memory.getBoolean("memory_ai_learning",false))
-            JarvisMemoryAiWorker.learnAsync(longTermMemory,secureStore.get("gemini_key"),
-                memory.getString("gemini_model","gemini-2.5-flash"),secureStore.get("groq_key"),
-                memory.getString("groq_model","openai/gpt-oss-120b"),note.trim());
         return true;
     }
     private void setFlashlight(boolean enabled) {
@@ -649,7 +580,7 @@ public class MainActivity extends Activity {
     private String batteryReport() { try { Intent b=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); int level=b==null?-1:b.getIntExtra(BatteryManager.EXTRA_LEVEL,-1); return level<0?"Battery status nahi mil raha.":"Battery "+level+" percent hai."; } catch(Exception e){return "Battery status unavailable.";} }
     private void systemReport() { refreshDashboard(); respond("System report. "+batteryReport()+" Available storage aur memory dashboard par dikhayi gayi hai."); }
     private void memoryDialog() {
-        String[] options={"Add memory","Search memories","Edit memory by ID","Delete memory by ID","View conversation history","Clear conversation history","Clear all saved memories","Toggle privacy mode","View knowledge graph","Tasks & reminders","Memory statistics","Consolidate & reflect","View pinned core memories","Toggle Gemini semantic vectors","Delete semantic vector index","Toggle AI extraction & reflection","View structured profile","Memory temporary note"};
+        String[] options={"Add memory","Search memories","Edit memory by ID","Delete memory by ID","View conversation history","Clear conversation history","Clear all saved memories","Toggle privacy mode","View knowledge graph","Tasks & reminders","Memory statistics","Consolidate & reflect","View pinned core memories","View structured profile","Memory temporary note"};
         new AlertDialog.Builder(this).setTitle("MEMORY CENTER • "+(longTermMemory==null?0:longTermMemory.getMemoryCount())+" SAVED")
             .setItems(options,(d,which)->{
                 if(which==0){EditText in=new EditText(this);in.setHint("What should JARVIS remember?");in.setMinLines(2);new AlertDialog.Builder(this).setTitle("ADD MEMORY").setView(in).setPositiveButton("SAVE",(x,y)->respond(saveNote(in.getText().toString())?"Memory saved locally.":"Memory save nahi hui. Text empty, sensitive ya invalid ho sakta hai.")).setNegativeButton("CANCEL",null).show();}
@@ -665,18 +596,8 @@ public class MainActivity extends Activity {
                 else if(which==10) show("MEMORY HEALTH",longTermMemory==null?"Unavailable":longTermMemory.getMemoryStatsText());
                 else if(which==11){int made=longTermMemory==null?0:longTermMemory.consolidateMemories();respond("Memory reflection complete. "+made+" session digests created; facts preserved.");}
                 else if(which==12) show("PINNED CORE MEMORIES",longTermMemory==null?"Unavailable":longTermMemory.getPinnedMemoriesText(50));
-                else if(which==13){
-                    boolean enabled=memory.getBoolean("memory_cloud_embeddings",false);
-                    if(enabled){memory.edit().putBoolean("memory_cloud_embeddings",false).apply();respond("Gemini semantic vectors OFF. Local memory recall remains active.");}
-                    else new AlertDialog.Builder(this).setTitle("ENABLE GEMINI SEMANTIC MEMORY?")
-                        .setMessage("This optional feature sends saved memory snippets and future memory-search queries to Google Gemini Embeddings. Your memory database remains on this phone, and local search stays available as fallback. Enable only if you agree.")
-                        .setPositiveButton("ENABLE",(x,y)->{memory.edit().putBoolean("memory_cloud_embeddings",true).apply();indexSemanticMemoryIfEnabled(300);respond("Gemini semantic vectors enabled. Existing memories will be indexed in the background.");})
-                        .setNegativeButton("CANCEL",null).show();
-                }
-                else if(which==14){if(longTermMemory!=null)longTermMemory.clearEmbeddings();respond("Semantic vector index deleted. Saved facts remain.");}
-                else if(which==15) confirmAiMemoryLearning();
-                else if(which==16) show("STRUCTURED PROFILE",longTermMemory==null?"Unavailable":longTermMemory.getProfileSummaryText());
-                else if(which==17){EditText temp=new EditText(this);temp.setHint("TTL command: 2h | short note");new AlertDialog.Builder(this).setTitle("TEMPORARY MEMORY").setMessage("Example: 30m | call the courier").setView(temp).setPositiveButton("SAVE",(x,y)->handle("memory temp "+temp.getText().toString())).setNegativeButton("CANCEL",null).show();}
+                else if(which==13) show("STRUCTURED PROFILE",longTermMemory==null?"Unavailable":longTermMemory.getProfileSummaryText());
+                else if(which==14){EditText temp=new EditText(this);temp.setHint("TTL command: 2h | short note");new AlertDialog.Builder(this).setTitle("TEMPORARY MEMORY").setMessage("Example: 30m | call the courier").setView(temp).setPositiveButton("SAVE",(x,y)->handle("memory temp "+temp.getText().toString())).setNegativeButton("CANCEL",null).show();}
             }).setNegativeButton("CLOSE",null).show();
     }
     private String scheduleReminder(String raw) {
@@ -709,43 +630,7 @@ public class MainActivity extends Activity {
     private long parseMemoryId(String s){return parseLong(s.replaceFirst("(?i)^memory delete\\s*","").trim());}
     private void autoLearnMemory(String raw){
         if(longTermMemory==null||raw==null||memory.getBoolean("memory_private_mode",false))return;
-        if(JarvisMemoryExtractor.learn(longTermMemory,raw)) indexSemanticMemoryIfEnabled(1);
-        if(memory.getBoolean("memory_ai_learning",false))
-            JarvisMemoryAiWorker.learnAsync(longTermMemory,secureStore.get("gemini_key"),
-                memory.getString("gemini_model","gemini-2.5-flash"),secureStore.get("groq_key"),
-                memory.getString("groq_model","openai/gpt-oss-120b"),raw);
-    }
-    private void runAiMemoryReflectionIfEnabled(){
-        if(longTermMemory==null||memory.getBoolean("memory_private_mode",false)||!memory.getBoolean("memory_ai_learning",false))return;
-        JarvisMemoryAiWorker.reflectPendingAsync(longTermMemory,secureStore.get("gemini_key"),
-            memory.getString("gemini_model","gemini-2.5-flash"),secureStore.get("groq_key"),
-            memory.getString("groq_model","openai/gpt-oss-120b"));
-    }
-    private String buildOfflineMemoryPrompt(String raw){
-        if(memory==null||memory.getBoolean("memory_private_mode",false)||longTermMemory==null)return raw;
-        return longTermMemory.getMemoryContext(raw,10)+"\n\nCommander says: "+raw;
-    }
-    private void confirmAiMemoryLearning(){
-        boolean enabled=memory.getBoolean("memory_ai_learning",false);
-        if(enabled){
-            memory.edit().putBoolean("memory_ai_learning",false).apply();
-            respond("AI memory extraction and cloud reflection OFF. Local learning remains available.");
-            return;
-        }
-        if(secureStore.get("gemini_key").isEmpty()&&secureStore.get("groq_key").isEmpty()){
-            respond("Pehle ONLINE AI SETUP mein Gemini ya Groq API key add karo.");return;
-        }
-        new AlertDialog.Builder(this).setTitle("ENABLE AI MEMORY LEARNING?")
-            .setMessage("When enabled, new user messages and eligible past conversation sessions will be sent to your configured Gemini/Groq provider to extract durable facts and create summaries. Sensitive categories are filtered, but cloud processing is still involved. Local memory remains available. Enable only if you agree.")
-            .setPositiveButton("ENABLE",(d,w)->{
-                memory.edit().putBoolean("memory_ai_learning",true).apply();
-                runAiMemoryReflectionIfEnabled();
-                respond("AI memory learning ON. Local learning remains active too.");
-            }).setNegativeButton("CANCEL",null).show();
-    }
-    private void indexSemanticMemoryIfEnabled(int maximum){
-        if(memory!=null && memory.getBoolean("memory_cloud_embeddings",false) && secureStore!=null)
-            JarvisEmbeddingWorker.indexPending(longTermMemory,secureStore,maximum);
+        JarvisMemoryExtractor.learn(longTermMemory,raw);
     }
     private void customCommandDialog() {
         LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24,8,24,8);
@@ -757,57 +642,8 @@ public class MainActivity extends Activity {
         }).setNegativeButton("CANCEL",null).show();
     }
 
-    private void aiBrainDialog() {
-        String state = localModelPath.isEmpty() ? "No offline model loaded." : "Offline model: " + new File(localModelPath).getName();
-        new AlertDialog.Builder(this).setTitle("JARVIS OFFLINE AI BRAIN")
-            .setMessage(state + "\n\nSelect a compatible .litertlm model file. Model files are large and are not included in the APK.")
-            .setPositiveButton("SELECT MODEL", (d,w) -> { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("*/*"); i.addCategory(Intent.CATEGORY_OPENABLE); startActivityForResult(i,PICK_MODEL); })
-            .setNeutralButton("UNLOAD MODEL", (d,w) -> { localModelPath=""; memory.edit().remove("local_model_path").apply(); LocalAiEngine.close(); refreshDashboard(); respond("Offline model unloaded."); })
-            .setNegativeButton("CLOSE",null).show();
-    }
-
-    private void onlineAiDialog() {
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(22,8,22,8);
-        ScrollView scroll = new ScrollView(this); scroll.addView(box);
-        EditText geminiKey = new EditText(this); geminiKey.setSingleLine(true); geminiKey.setHint("Gemini API key"); geminiKey.setInputType(129); geminiKey.setText(secureStore.get("gemini_key"));
-        EditText geminiModel = new EditText(this); geminiModel.setSingleLine(true); geminiModel.setHint("Gemini model"); geminiModel.setText(memory.getString("gemini_model", "gemini-2.5-flash"));
-        EditText groqKey = new EditText(this); groqKey.setSingleLine(true); groqKey.setHint("Groq API key"); groqKey.setInputType(129); groqKey.setText(secureStore.get("groq_key"));
-        EditText groqModel = new EditText(this); groqModel.setSingleLine(true); groqModel.setHint("Groq model"); groqModel.setText(memory.getString("groq_model", "openai/gpt-oss-120b"));
-        box.addView(geminiKey); box.addView(geminiModel); box.addView(groqKey); box.addView(groqModel);
-        new AlertDialog.Builder(this).setTitle("JARVIS GEMINI + GROQ HYBRID")
-            .setMessage("Gemini primary, Groq automatic backup. Keys are encrypted at rest with Android Keystore. Free quotas and model access depend on your provider account.")
-            .setView(scroll).setPositiveButton("SAVE", (d,w) -> {
-                try {
-                    secureStore.put("gemini_key", geminiKey.getText().toString().trim());
-                    secureStore.put("groq_key", groqKey.getText().toString().trim());
-                    String gm = geminiModel.getText().toString().trim(); String gr = groqModel.getText().toString().trim();
-                    memory.edit().putString("gemini_model", gm.isEmpty()?"gemini-2.5-flash":gm)
-                        .putString("groq_model", gr.isEmpty()?"openai/gpt-oss-120b":gr).apply();
-                    refreshDashboard(); respond("Hybrid AI settings saved. Gemini primary, Groq backup.");
-                } catch (Exception e) { respond("Secure key storage failed: " + e.getMessage()); }
-            }).setNeutralButton("CLEAR KEYS", (d,w) -> { try { secureStore.put("gemini_key", ""); secureStore.put("groq_key", ""); refreshDashboard(); respond("Provider keys cleared."); } catch(Exception e) { respond("Could not clear keys."); } })
-            .setNegativeButton("CANCEL", null).show();
-    }
-
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
-        if(requestCode==PICK_IMAGE && resultCode==RESULT_OK && data!=null && data.getData()!=null) {
-            analyzeSelectedImage(data.getData());
-            return;
-        }
-        if(requestCode==PICK_MODEL && resultCode==RESULT_OK && data!=null && data.getData()!=null) {
-            Uri uri=data.getData();
-            try {
-                File target=new File(getFilesDir(),"jarvis_model.litertlm");
-                try(InputStream in=getContentResolver().openInputStream(uri); OutputStream out=new FileOutputStream(target)) {
-                    if(in==null) throw new Exception("Cannot open selected model file"); byte[] buf=new byte[PICK_MODEL_COPY_BUFFER]; int n; while((n=in.read(buf))>0) out.write(buf,0,n);
-                }
-                localModelPath=target.getAbsolutePath(); memory.edit().putString("local_model_path",localModelPath).apply();
-                refreshDashboard();
-                status.setText("● LOADING OFFLINE MODEL...");
-                LocalAiEngine.load(localModelPath, result -> { runOnUiThread(() -> { status.setText("● CORE ONLINE"); respond(result); refreshDashboard(); }); return kotlin.Unit.INSTANCE; });
-            } catch(Exception e) { respond("Model import failed: "+e.getMessage()); }
-        }
     }
 
     private void launch(Intent i,String label) { try { startActivity(i); } catch(Exception e) { show("SYSTEM",label+" app available nahi hai."); } }
