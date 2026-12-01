@@ -644,49 +644,8 @@ public class WakeWordService extends Service {
             return;
         }
 
-        new Thread(() -> {
-            android.content.SharedPreferences prefs = getSharedPreferences("jarvis_memory",MODE_PRIVATE);
-            boolean privateMode = prefs.getBoolean("memory_private_mode",false);
-            SecureStore keys = new SecureStore(getApplicationContext());
-            String gemini = keys.get("gemini_key");
-            String groq = keys.get("groq_key");
-            String localPath = prefs.getString("local_model_path","");
-            String memoryContext = "No saved memory context.";
-            JarvisMemoryStore store = null;
-            try {
-                if (!privateMode) {
-                    store = new JarvisMemoryStore(getApplicationContext());
-                    memoryContext = store.getMemoryContext(raw,8);
-                }
-            } catch (Exception ignored) {
-                memoryContext = "Memory context unavailable.";
-            } finally {
-                if (store != null) store.close();
-            }
-            final String prompt = memoryContext + "\n\nYou are JARVIS running in background voice mode. Answer naturally in Hindi/Hinglish or the language used. Be concise. Do not claim a phone action was performed unless confirmed. If a task requires opening an app or screen, explain that the user must open JARVIS.\nPratik Boss says: " + raw;
-            String result = "ERROR: no online provider configured.";
-            if (!gemini.isEmpty()) {
-                result = OnlineAiClient.ask("https://generativelanguage.googleapis.com/v1beta/openai",gemini,
-                    prefs.getString("gemini_model","gemini-2.5-flash"),prompt);
-            }
-            if (result.startsWith("ERROR") && !groq.isEmpty()) {
-                result = OnlineAiClient.ask("https://api.groq.com/openai/v1",groq,
-                    prefs.getString("groq_model","openai/gpt-oss-120b"),prompt);
-            }
-            if (!result.startsWith("ERROR")) {
-                final String answer = result;
-                handler.post(() -> speak(answer));
-                return;
-            }
-            if (!localPath.isEmpty() && new File(localPath).exists()) {
-                LocalAiEngine.ask(localPath,prompt,answer -> {
-                    handler.post(() -> speak(answer));
-                    return kotlin.Unit.INSTANCE;
-                });
-            } else {
-                handler.post(() -> speak("AI provider configured nahi hai. JARVIS app kholkar ONLINE AI SETUP karein."));
-            }
-        },"Jarvis-Background-AI").start();
+        handler.post(() -> speak("Boss, JARVIS ka independent brain abhi development mein hai. Basic phone commands aur wake-word service active hain."));
+
     }
 
     private void restartStandby(long delayMs) {
