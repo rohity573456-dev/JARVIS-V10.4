@@ -104,12 +104,35 @@ public class MainActivity extends Activity {
         wakeReceiverActive = true;
     }
 
+    private void clearRetiredAiArtifacts() {
+        // Remove credentials and model files left by the retired Gemini/Groq/LiteRT integrations.
+        getSharedPreferences("jarvis_secure", MODE_PRIVATE).edit().clear().apply();
+        memory.edit()
+            .remove("gemini_model")
+            .remove("groq_model")
+            .remove("local_model_path")
+            .remove("memory_cloud_embeddings")
+            .remove("memory_ai_learning")
+            .apply();
+        try {
+            File oldModel = new File(getFilesDir(), "jarvis_model.litertlm");
+            if (oldModel.exists()) oldModel.delete();
+        } catch (Exception ignored) {}
+        try {
+            java.security.KeyStore keyStore = java.security.KeyStore.getInstance("AndroidKeyStore");
+            keyStore.load(null);
+            if (keyStore.containsAlias("jarvis_api_keys_v1")) keyStore.deleteEntry("jarvis_api_keys_v1");
+        } catch (Exception ignored) {}
+    }
+
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         memory = getSharedPreferences("jarvis_memory", MODE_PRIVATE);
+        clearRetiredAiArtifacts();
         longTermMemory = new JarvisMemoryStore(this);
+        longTermMemory.clearCloudEmbeddings();
         longTermMemory.expireTransientMemories();
         longTermMemory.indexMissingLocalVectors(500);
         longTermMemory.consolidateMemories();
