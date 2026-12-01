@@ -247,26 +247,6 @@ public class MainActivity extends Activity {
         setContentView(page);
     }
 
-    private void analyzeSelectedImage(Uri uri) {
-        String key = secureStore == null ? "" : secureStore.get("gemini_key");
-        if (key.isEmpty()) {
-            respond("Image analysis ke liye ONLINE AI SETUP mein Gemini API key add karein.");
-            return;
-        }
-        new AlertDialog.Builder(this).setTitle("SEND IMAGE TO GEMINI?")
-            .setMessage("Selected image will be resized in memory and sent to your configured Google Gemini API for analysis. JARVIS will not save the image in its memory database. Continue only if you agree.")
-            .setPositiveButton("ANALYZE",(d,w)->{
-                status.setText("● VISION ANALYZING...");
-                show("VISION","Analyzing selected image...");
-                final String model = memory.getString("gemini_model","gemini-2.5-flash");
-                new Thread(() -> {
-                    String result = JarvisVisionClient.analyze(this,uri,key,model,
-                        "Describe the image accurately. Identify visible objects, text, layout and relevant details. Do not guess hidden information.");
-                    runOnUiThread(() -> respond(result));
-                },"Jarvis-Vision").start();
-            }).setNegativeButton("CANCEL",null).show();
-    }
-
     private void searchWeb(String query) {
         String clean = query == null ? "" : query.trim();
         if (clean.isEmpty()) {
@@ -481,8 +461,6 @@ public class MainActivity extends Activity {
         else if (q.startsWith("memory useful ")) { long id=parseLong(raw.replaceFirst("(?i)^memory useful\\s*","")); if(longTermMemory!=null)longTermMemory.recordMemoryFeedback(id,1,raw); answer="Memory usefulness feedback saved for #"+id+"."; }
         else if (q.startsWith("memory wrong ")) { long id=parseLong(raw.replaceFirst("(?i)^memory wrong\\s*","")); if(longTermMemory!=null)longTermMemory.recordMemoryFeedback(id,-1,raw); answer="Memory reliability feedback saved for #"+id+"; its retrieval priority was reduced."; }
         else if (q.startsWith("memory forget ")) { long id=parseLong(raw.replaceFirst("(?i)^memory forget\\s*","")); answer=longTermMemory!=null&&longTermMemory.deleteMemory(id)?"Memory #"+id+" permanently deleted with its indexes.":"Memory ID not found."; }
-        else if (q.equals("memory ai learning on")) { if(memory.getBoolean("memory_ai_learning",false))answer="AI memory learning already ON.";else{confirmAiMemoryLearning();return;} }
-        else if (q.equals("memory ai learning off")) { memory.edit().putBoolean("memory_ai_learning",false).apply(); answer="AI memory extraction/reflection OFF. Local memory stays enabled."; }
         else if (q.startsWith("memory at ")) { String term=raw.substring("memory at ".length()).trim(); JarvisTimeQuery.Window w=JarvisTimeQuery.parse(term); answer=longTermMemory==null?"Memory unavailable.":w==null?"Date/time period not recognized. Try: memory at 2024 job":longTermMemory.searchMemoriesDuring(w.query,30,w.startAt,w.endAt); }
         else if (q.equals("memory profile") || q.equals("show my profile")) { answer=longTermMemory==null?"Memory unavailable.":longTermMemory.getProfileSummaryText(); }
         else if (q.startsWith("memory pin ")) { long id=parseLong(raw.replaceFirst("(?i)^memory pin\\s*","")); answer=longTermMemory!=null && longTermMemory.setMemoryPinned(id,true)?"Memory #"+id+" pinned as core memory.":"Memory ID nahi mili."; }
@@ -490,11 +468,8 @@ public class MainActivity extends Activity {
         else if (q.startsWith("memory history")) { String term=raw.replaceFirst("(?i)^memory history\\s*","").trim(); answer=longTermMemory==null?"Memory unavailable.":longTermMemory.getMemoryHistoryText(term); }
         else if (q.equals("memory stats") || q.equals("memory status")) { answer=longTermMemory==null?"Memory unavailable.":longTermMemory.getMemoryStatsText(); }
         else if (q.equals("memory consolidate") || q.equals("memory reflect") || q.equals("memory dreaming")) { int made=longTermMemory==null?0:longTermMemory.consolidateMemories(); runAiMemoryReflectionIfEnabled(); answer="Local consolidation complete. "+made+" digest(s) created. AI reflection runs in the background only when opted in."; }
-        else if (q.equals("memory embeddings on")) { memory.edit().putBoolean("memory_cloud_embeddings",true).apply(); indexSemanticMemoryIfEnabled(300); answer="Gemini semantic memory ON. Saved memory snippets and future search queries may be sent to Google for embedding. Local recall remains as fallback."; }
-        else if (q.equals("memory embeddings off")) { memory.edit().putBoolean("memory_cloud_embeddings",false).apply(); answer="Cloud semantic embeddings OFF. JARVIS will use on-device lexical, temporal and graph recall."; }
-        else if (q.equals("memory embeddings delete")) { if(longTermMemory!=null)longTermMemory.clearEmbeddings(); answer="Stored semantic vector index deleted. Your original memories are unchanged."; }
-        else if (q.equals("memory privacy on") || q.equals("private mode on") || q.equals("memory band")) { memory.edit().putBoolean("memory_private_mode",true).apply(); answer="Privacy mode ON. Conversation history aur automatic learning save nahi honge."; }
-        else if (q.equals("memory privacy off") || q.equals("private mode off") || q.equals("memory chalu")) { memory.edit().putBoolean("memory_private_mode",false).apply(); answer="Memory mode ON. Local history aur automatic learning resume."; }
+        else if (q.equals("memory embeddings on") || q.equals("memory embeddings off")) answer="Cloud embeddings have been removed. JARVIS memory uses its on-device semantic index automatically.";
+        else if (q.equals("memory embeddings delete")) { if(longTermMemory!=null)longTermMemory.clearEmbeddings(); answer="Local semantic index cleared; it will be rebuilt on-device.";
         else if (q.startsWith("memory delete ")) { long id=parseMemoryId(raw); answer=longTermMemory!=null && longTermMemory.deleteMemory(id)?"Memory #"+id+" delete ho gayi.":"Memory ID nahi mili."; }
         else if (q.startsWith("memory edit ")) { String data=raw.substring("memory edit ".length()).trim(); int bar=data.indexOf('|'); if(bar>0){long id=parseLong(data.substring(0,bar).trim()); answer=longTermMemory!=null && longTermMemory.updateMemory(id,"personal",data.substring(bar+1).trim())?"Memory #"+id+" update ho gayi.":"Memory update nahi hui.";}else answer="Format: memory edit ID | naya text"; }
         else if (q.startsWith("memory search") || q.startsWith("search memory") || q.startsWith("find memory")) { String term=raw.replaceFirst("(?i)^(memory search|search memory|find memory)\\s*", "").trim(); answer=longTermMemory == null ? "Memory database unavailable." : longTermMemory.searchMemories(term, 30); }
