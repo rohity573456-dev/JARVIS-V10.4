@@ -24,5 +24,10 @@ public final class JarvisLocalVectorEngine {
         int h=token.hashCode(),i=(h&0x7fffffff)%DIMENSIONS;
         v[i]+=((h&0x80000000)==0?1.0f:-1.0f)*weight;
     }
-    public static double similarity(float[] a,float[] b){return JarvisEmbeddingClient.cosineSimilarity(a,b);}
+    public static double similarity(float[] a,float[] b){
+        if(a==null||b==null||a.length!=b.length||a.length==0)return 0.0;
+        double dot=0.0,na=0.0,nb=0.0;
+        for(int i=0;i<a.length;i++){dot+=(double)a[i]*b[i];na+=(double)a[i]*a[i];nb+=(double)b[i]*b[i];}
+        return na<=0.0||nb<=0.0?0.0:dot/(Math.sqrt(na)*Math.sqrt(nb));
+    }
 }
