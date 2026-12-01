@@ -908,6 +908,7 @@ public final class JarvisMemoryStore extends SQLiteOpenHelper {
     }
 
     public synchronized int getEmbeddingCount() { return count(getReadableDatabase(), "SELECT COUNT(*) FROM memory_embeddings"); }
+    public synchronized void clearCloudEmbeddings() { getWritableDatabase().delete("memory_embeddings",null,null); }
     public synchronized void clearEmbeddings() { SQLiteDatabase db=getWritableDatabase(); db.delete("memory_embeddings",null,null); db.delete("memory_local_vectors",null,null); }
 
     public static final class ReminderInfo {
