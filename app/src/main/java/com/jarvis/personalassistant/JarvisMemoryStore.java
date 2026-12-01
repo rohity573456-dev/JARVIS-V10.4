@@ -590,11 +590,9 @@ public final class JarvisMemoryStore extends SQLiteOpenHelper {
                 double confidence = c.getDouble(6);
                 int lexical = q.isEmpty() ? 1 : JarvisSemanticEngine.score(q, content, category);
                 double semantic=0.0;
-                byte[] cloudBlob=c.getBlob(11),localBlob=c.getBlob(12);
-                if(queryVector!=null&&cloudBlob!=null)
-                    semantic=Math.max(semantic,JarvisEmbeddingClient.cosineSimilarity(queryVector,decodeVector(cloudBlob)));
+                byte[] localBlob=c.getBlob(12);
                 if(localBlob!=null)
-                    semantic=Math.max(semantic,JarvisLocalVectorEngine.similarity(localQueryVector,decodeVector(localBlob)));
+                    semantic=JarvisLocalVectorEngine.similarity(localQueryVector,decodeVector(localBlob));
                 if(!q.isEmpty()&&lexical<=0&&semantic<0.18)continue;
                 long updated = c.getLong(3);
                 double ageDays = Math.max(0, (now - updated) / 86400000.0);
@@ -910,6 +908,7 @@ public final class JarvisMemoryStore extends SQLiteOpenHelper {
     }
 
     public synchronized int getEmbeddingCount() { return count(getReadableDatabase(), "SELECT COUNT(*) FROM memory_embeddings"); }
+    public synchronized void clearCloudEmbeddings() { getWritableDatabase().delete("memory_embeddings",null,null); }
     public synchronized void clearEmbeddings() { SQLiteDatabase db=getWritableDatabase(); db.delete("memory_embeddings",null,null); db.delete("memory_local_vectors",null,null); }
 
     public static final class ReminderInfo {
